@@ -1,5 +1,5 @@
 {
- "generator": "tools/media_backend.py gen-fixtures",
+ "generator": "mncs-reference-studies/experimental/native-oracles/mncs-media/tools/media_backend.py gen-fixtures",
  "pillow": "12.3.0",
  "files": {
   "grad8x6.png": {
@@ -22,7 +22,7 @@
    "note": "truncated PNG header"
   },
   "notpng.bin": {
-   "bytes": 24,
+   "bytes": 22,
    "note": "wrong magic"
   }
  }

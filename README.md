@@ -3,10 +3,10 @@
 <!-- MNCS:generated:begin -->
 ## Project entry
 
-Canonical machine-native media infrastructure for MNCS: media semantics (descriptors, formats, streams, timebases, specs, validation, geometry) in MNCS with a narrow host backend adapter for byte-level operations, plus a determinism-gated conformance corpus.
+Native MNCS media descriptors, geometry, pixel kernels and bounded PNG operations through explicitly granted ImageMagick and ffprobe processes.
 
 ```bash
-python3 scripts/run_tests.py
+../mncs-language/target/release/mncs run-app native/media.json --no-cache --grant-process image_tool=/usr/bin/magick --grant-process probe_tool=/usr/bin/ffprobe --grant-fs media=tests/fixtures --grant-structured output --step-budget 100000000 -- /usr/bin/magick /usr/bin/ffprobe check
 ```
 
 Declared capabilities (declarations do not establish execution health):
@@ -16,16 +16,9 @@ Declared capabilities (declarations do not establish execution health):
 Semantic sources and ownership: `.mncs/projections.json`.
 <!-- MNCS:generated:end -->
 
-High-level machine-native media infrastructure for MNCS.
-
-`mncs-media` is the first and only canonical Media implementation: no
-`media-v1/v2`, no parallel host/native systems, no compatibility
-layers (there was no legacy implementation to be compatible with).
-It owns **media semantics** — descriptors, formats, streams, time,
-transform specs, budgets, failures — written substantially in
-`mncs-language` (Profile 0.18), and orchestrates **established
-backends** (Pillow, FFmpeg) through a narrow typed contract for the
-byte-level work it must not reinvent.
+The library defines descriptors, pixel formats, geometry, timebases,
+budgets and failure classes. The Profile 0.19 application owns file
+access, validation, codec requests and the integration checks.
 
 ## Ownership boundary
 
@@ -35,7 +28,7 @@ byte-level work it must not reinvent.
 | 8x8 pixel substrate / visual observer | `mncs.core.image` / `vision` (language) | Respected; Media works at media scale, not re-implemented |
 | Generic tables/digests | `mncs-data` | Its `image.mncs` is table snapshots, unrelated; no dependency |
 | Geometric primitives | `mncs-geometry` | Crop/resize geometry kept integer-explicit in Media; no duplication |
-| Codecs, container parsing, resampling bytes | Pillow 12.3.0 / FFmpeg 8.1.2 (host) | Used via `tools/media_backend.py`; never re-implemented |
+| Codecs, container parsing, resampling bytes | ImageMagick and ffprobe | Explicit process grants in `native/media.json` |
 | Persistence, execution, planning, rights | Store / Forge+Fabric / RAVEL / rights-provenance | Not owned; lineage/provenance hooks preserved |
 | Pixel formats, dims, timebase, streams, specs, budgets, failures | **`mncs-media`** | Canonical home |
 
@@ -57,32 +50,37 @@ byte-level work it must not reinvent.
 - `src/media/limits.mncs` — lane/byte budgets checked before trust.
 - `src/media/failures.mncs` — 10-code taxonomy with bounded context.
 
-## Vertical slice (operational)
+## Running Media
 
-Generated 8x6 RGB PNG → PIL+ffprobe probe → MNCS descriptor/plans →
-backend crop/resize → MNCS pixel-exact verification + metadata
-preservation check. Audio/video backends are declared descriptor
-scope, not implemented operations.
+The project entry runs the PNG integration check on Linux. Build the
+sibling Language CLI first and provide sibling Stdlib and Test checkouts.
+The nine commands in `.mncs/project.json` exercise the application and
+35 declarations across eight native suites.
 
-## Verification
+Keep both executable arguments aligned with the process grants. Replace
+the final `check` with one of the following argument lists.
 
-35 native `mncs test` declarations, 8/8 suites PASS
-(`scripts/run_tests.py`); 17/17 backend integration checks
-(`scripts/run_backend_checks.py`, incl. PIL↔ffprobe agreement and the
-documented resampling-convention difference). Fixtures are generated,
-rights-clean (`tests/fixtures`, see its README).
+| Arguments | Result |
+|---|---|
+| `versions` | Capture both tool versions for the run |
+| `probe FILE` | Compare IHDR with ffprobe, verify decoded size and read Title |
+| `decode FILE` | Return mode, dimensions, byte count and lowercase pixel hex |
+| `resize-nn FILE W H OUT` | Write a center-sampled PNG |
+| `crop FILE X Y W H OUT` | Write an in-bounds PNG crop |
+| `gen-fixtures` | Generate and round-trip the corpus in an empty directory |
 
-## Backend boundary
+For writes, grant a disposable directory with `--grant-fs media=DIR`.
+Inputs and outputs are basenames there. Use fresh output names. The
+writer refuses existing names and may leave a partial file on I/O failure.
+Transforms strip descriptive metadata. The generator reports byte
+lengths for its own encodings. The committed corpus retains independent
+Pillow provenance and the original CLI lives in the comparison study
+under `mncs-reference-studies/experimental/native-oracles/mncs-media`.
 
-`tools/media_backend.py` (argv in, JSON out, bounded logs) is the only
-codec-touching code. Version provenance (Pillow/FFmpeg) is recorded
-per result. See `docs/MEDIA_MODEL.md` and `docs/VERIFICATION.md`.
-
-## Layout
-
-- `src/media/` — MNCS semantics (`.mncs` only)
-- `tests/native/` — in-language contracts; `tests/fixtures/` — generated corpus
-- `scripts/run_tests.py` — native runner; `scripts/run_backend_checks.py` — boundary checks
-- `tools/media_backend.py` — Pillow/FFmpeg adapter
-- `docs/` — model, verification, pressures, RFC record
-- `evidence/media-capabilities.json` — machine-readable capability record
+The adapter accepts 8-bit gray, RGB and RGBA PNGs. Each axis is limited
+to 4096, each encoded file and raw frame to 256 KiB, each filename to
+64 bytes and the directory to 1024 entries. Codec processes receive bytes
+on stdin and fixed arguments or validated numeric geometry. Each request
+has a 30-second deadline and bounded output. These limits do not isolate
+the external decoders or bound their internal allocations. See
+[verification](docs/VERIFICATION.md) for the exact comparisons.

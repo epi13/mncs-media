@@ -1,0 +1,100 @@
+mncs 0.19;
+module native.io;
+
+// Files cross the granted directory only by name and index. A File contains
+// up to 256 KiB, in full pages except for the last. Never accept a short read.
+record File { pages: [[byte; up_to 4096]; up_to 64], size: u64 }
+fn empty() -> (result: File) { return File { pages: [], size: 0 }; }
+
+fn single(data: [byte; up_to 4096]) -> (result: File) {
+    return File { pages: [data], size: data.len };
+}
+
+fn page_at(index: u64, start: u64, length: u64) -> (result: [byte; up_to 4096])
+    capability media
+    effect fs_read authorized_by media
+{
+    iterate i up_to 64 carrying data: [byte; 4096] = [0; 4096] {
+        let pos: u64 = i * 64;
+        if pos >= length { return data[0..length]; }
+        let n: u64 = select(length - pos < 64, length - pos, 64);
+        let part: [byte; up_to 64] = fs_read_bytes_at(index, start + pos, n);
+        if part.len != n { return []; }
+        next data = copy_span(data, pos, part, 0, n);
+    }
+    return data[0..length];
+}
+
+fn load(name: [byte; up_to 1024]) -> (result: File)
+    capability media
+    effect fs_list authorized_by media
+    effect fs_read authorized_by media
+{
+    let count: u64 = fs_list_count();
+    if count > 1024 || name.len == 0 || name.len > 64 { return empty(); }
+    let zeros: [byte; 64] = [0; 64];
+    let short: [byte; 64] = copy_span(zeros, 0, name, 0, name.len);
+    iterate i up_to 1024 carrying seen: u64 = 0 {
+        if i >= count { return empty(); }
+        if fs_entry_name_at(i) == short[0..name.len] && fs_entry_kind_at(i) == 0 {
+            let size: u64 = fs_entry_size_at(i);
+            if size == 0 || size > 262144 { return empty(); }
+            let blank: [byte; up_to 4096] = [];
+            iterate j up_to 64 carrying pages: [[byte; up_to 4096]; 64] = [blank; 64] {
+                let start: u64 = j * 4096;
+                if start >= size { return File { pages: pages[0..j], size: size }; }
+                let length: u64 = select(size - start < 4096, size - start, 4096);
+                let page: [byte; up_to 4096] = page_at(i, start, length);
+                if page.len != length { return empty(); }
+                next pages = replace(pages, j, page);
+            }
+            return File { pages: pages[0..64], size: size };
+        }
+        next seen = seen + 1;
+    }
+    return empty();
+}
+
+fn safe_name(name: [byte; up_to 1024]) -> (result: bool) {
+    if name.len == 0 || name.len > 64 { return false; }
+    if name[0] == 46 { return false; }
+    iterate i over name carrying valid: bool = true {
+        let c: byte = name[i];
+        next valid = valid && ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45);
+    }
+    return valid;
+}
+
+fn save(name: [byte; up_to 1024], data: File) -> (result: bool)
+    capability media
+    effect fs_list authorized_by media
+    effect fs_write authorized_by media
+{
+    if !safe_name(name) || data.size == 0 || fs_list_count() >= 1024 { return false; }
+    let zeros: [byte; 64] = [0; 64];
+    let raw: [byte; 64] = copy_span(zeros, 0, name, 0, name.len);
+    let short: [byte; up_to 64] = raw[0..name.len];
+    let count: u64 = fs_list_count();
+    iterate k up_to 1024 carrying visited: u64 = 0 {
+        if k < count {
+            if fs_entry_name_at(k) == short { return false; }
+        }
+        next visited = visited + 1;
+    }
+    let index: u64 = fs_create_file(short, raw[0..0]);
+    iterate i over data.pages carrying written: u64 = 0 {
+        let page: [byte; up_to 4096] = data.pages[i];
+        iterate j up_to 64 carrying n: u64 = 0 {
+            let at: u64 = j * 64;
+            let length: u64 = select(at >= page.len, 0, select(page.len -% at < 64, page.len -% at, 64));
+            if length > 0 {
+                let padding: [byte; 64] = [0; 64];
+                let chunk: [byte; 64] = copy_span(padding, 0, page, at, length);
+                if fs_append_bytes_at(index, chunk[0..length]) != length { return false; }
+            }
+            next n = n + length;
+        }
+        next written = written + n;
+    }
+    return written == data.size;
+}

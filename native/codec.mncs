@@ -1,0 +1,474 @@
+mncs 0.19;
+module native.codec;
+use mncs.std.application.v1 as app;
+use mncs.std.process.v1 as proc;
+use native.io as io;
+use mncs.std.decimal.v1 as dec;
+use mncs.media.sniff.v1 as sniff;
+
+record PagedApplicationExit { exit_code: i64, stderr: [byte; up_to 1024], stdout: [[byte; up_to 4096]; up_to 1024] }
+
+fn request(ctx: ApplicationContext, program: [byte; up_to 1024], args: [[byte; up_to 1024]; up_to 256], input: File) -> (result: ProcessRequest) {
+    let limits: ProcessResourceEnvelope = ProcessResourceEnvelope {
+        memory_high_bytes: 0, memory_max_bytes: 0, swap_max_bytes: 0, has_swap_max: false, process_max: 0
+    };
+    let blank: [byte; up_to 4096] = [];
+    let seed: [[byte; up_to 4096]; 256] = [blank; 256];
+    let chunks: [[byte; up_to 4096]; 256] = copy_span(seed, 0, input.pages, 0, input.pages.len);
+    return ProcessRequest { program: program, current_dir: ctx.current_dir,
+        argv: args, argv_count: args.len, environment: [], environment_count: 0,
+        resources: limits, stdin: [], stdin_chunks: chunks[0..input.pages.len], stdin_chunk_count: input.pages.len,
+        stdout_limit: 1048576, stderr_limit: 4096, deadline_ms: 30000 };
+}
+
+fn image(req: ProcessRequest) -> (result: ProcessCapture)
+    capability image_tool
+    effect process_run authorized_by image_tool
+{
+    // Retry only ambiguous zero exits for these pure stdin-to-stdout tools.
+    iterate i up_to 16 carrying attempts: u64 = 0 {
+        let p: ProcessCapture = process_run(req);
+        if p.duration_ms > 200 || p.success || !p.has_exit_code || p.exit_code != 0 || p.timed_out || p.stdout_truncated || p.stderr_truncated { return p; }
+        next attempts = attempts + 1;
+    }
+    return process_run(req);
+}
+
+fn probe(req: ProcessRequest) -> (result: ProcessCapture)
+    capability probe_tool
+    effect process_run authorized_by probe_tool
+{
+    // Retry only ambiguous zero exits for these pure stdin-to-stdout tools.
+    iterate i up_to 16 carrying attempts: u64 = 0 {
+        let p: ProcessCapture = process_run(req);
+        if p.duration_ms > 200 || p.success || !p.has_exit_code || p.exit_code != 0 || p.timed_out || p.stdout_truncated || p.stderr_truncated { return p; }
+        next attempts = attempts + 1;
+    }
+    return process_run(req);
+}
+
+record Versions { ok: bool, magick: [byte; up_to 4096], ffprobe: [byte; up_to 4096] }
+
+fn versions_exit(ctx: ApplicationContext) -> (result: PagedApplicationExit)
+    capability image_tool capability probe_tool capability output
+    effect process_run authorized_by image_tool
+    effect process_run authorized_by probe_tool
+    effect structured_write authorized_by output
+{
+    // ASCII -version
+    let one: ProcessCapture = image(request(ctx, ctx.argv[0], [[45,118,101,114,115,105,111,110]], io.empty()));
+    // ASCII -version
+    let two: ProcessCapture = probe(request(ctx, ctx.argv[1], [[45,118,101,114,115,105,111,110]], io.empty()));
+    // ASCII failed
+    if !one.success || !two.success || one.stdout.len == 0 || two.stdout.len == 0 { return PagedApplicationExit { exit_code: 1, stderr: [102,97,105,108,101,100], stdout: [] }; }
+    let versions: Versions = Versions { ok: true, magick: one.stdout[0], ffprobe: two.stdout[0] };
+    return PagedApplicationExit { exit_code: 0, stderr: [], stdout: structured_encode(versions) };
+}
+
+record Info { ok: bool, width: u64, height: u64, channels: u64 }
+fn header(f: File) -> (result: Info) {
+    let bad: Info = Info { ok: false, width: 0, height: 0, channels: 0 };
+    if f.size < 45 { return bad; }
+    let p: [byte; up_to 4096] = f.pages[0];
+    if p.len < 26 { return bad; }
+    let zero: [byte; 8] = [0; 8];
+    if !sniff.sniff_is_png(sniff.sniff8(copy_span(zero,0,p,0,8))) { return bad; }
+    let ihdr: [byte; up_to 4096] = [0,0,0,13,73,72,68,82];
+    if p[8..16] != ihdr || p[16] != 0 || p[17] != 0 || p[20] != 0 || p[21] != 0 || p[24] != 8 { return bad; }
+    let w: u64 = (p[18] as u64)*256 + (p[19] as u64);
+    let h: u64 = (p[22] as u64)*256 + (p[23] as u64);
+    let c: u64 = select(p[25] == 0, 1, select(p[25] == 2, 3, select(p[25] == 6, 4, 0)));
+    if c == 0 || w == 0 || h == 0 || w > 4096 || h > 4096 || w*h*c > 262144 { return bad; }
+    return Info { ok: true, width: w, height: h, channels: c };
+}
+
+fn captured(p: ProcessCapture) -> (result: File) {
+    if !p.success || p.stdout_truncated || p.stdout.len == 0 || p.stdout.len > 64 { return io.empty(); }
+    let blank: [byte; up_to 4096] = [];
+    let seed: [[byte; up_to 4096]; 64] = [blank;64];
+    let pages: [[byte; up_to 4096]; 64] = copy_span(seed,0,p.stdout,0,p.stdout.len);
+    iterate k over p.stdout carrying size: u64 = 0 {
+        next size = size + p.stdout[k].len;
+    }
+    return File { pages: pages[0..p.stdout.len], size: size };
+}
+
+
+fn number(arg: [byte; up_to 1024]) -> (result: u64) {
+    let n: DecimalState = dec.parse_u64<1024>(arg);
+    if !dec.accepted(n) || n.value > 4096 { return 4097; }
+    return n.value;
+}
+
+record GeometryBuffer { data: [byte;1024], pos: u64 }
+fn geometry(w: u64, h: u64, x: u64, y: u64, crop: bool) -> (result: [byte; up_to 1024]) {
+    let values: [u64; 4] = [w,h,x,y];
+    let sep: [byte; 4] = [120,43,43,0];
+    let units: [u64; 4] = [1000,100,10,1];
+    iterate i up_to 4 carrying acc: GeometryBuffer = GeometryBuffer { data: [0;1024], pos: 0 } {
+        let v: u64 = values[i];
+        iterate j up_to 4 carrying tmp: GeometryBuffer = acc {
+            let use_digit: bool = v >= units[j] || j == 3;
+            next tmp = GeometryBuffer { data: replace(tmp.data,tmp.pos,(48 + (v / units[j]) % 10) as byte),
+            pos: tmp.pos + select(use_digit,1,0) };
+        }
+        let buf: [byte;1024] = tmp.data;
+        let at: u64 = tmp.pos;
+        if i == 3 { return buf[0..at]; }
+        if !crop && i == 1 {
+            let exact: [byte;1024] = replace(buf,at,33);
+            return exact[0..at+1];
+        }
+        next acc = GeometryBuffer { data: replace(buf,at,sep[i]), pos: at + 1 };
+    }
+    return [];
+}
+
+fn transform(ctx: ApplicationContext, f: File, w: u64, h: u64, x: u64, y: u64, crop: bool) -> (result: File)
+    capability image_tool
+    effect process_run authorized_by image_tool
+{
+    let a: Info = header(f);
+    if !a.ok || w == 0 || h == 0 || w > 4096 || h > 4096 || x > 4096 || y > 4096 { return io.empty(); }
+    if w*h*a.channels > 262144 || (crop && (x+w > a.width || y+h > a.height)) { return io.empty(); }
+    let g: [byte; up_to 1024] = geometry(w,h,x,y,crop);
+    // ASCII png:color-type=0
+    let gray: [byte; up_to 1024] = [112,110,103,58,99,111,108,111,114,45,116,121,112,101,61,48];
+    // ASCII png:color-type=2
+    let rgb: [byte; up_to 1024] = [112,110,103,58,99,111,108,111,114,45,116,121,112,101,61,50];
+    // ASCII png:color-type=6
+    let rgba: [byte; up_to 1024] = [112,110,103,58,99,111,108,111,114,45,116,121,112,101,61,54];
+    let fmt: [byte; up_to 1024] = select(a.channels == 1, gray, select(a.channels == 3,rgb,rgba));
+    // ASCII png:-, -crop, +repage, -strip, -define, -define, png:bit-depth=8, png:-
+    let cut: [[byte; up_to 1024]; up_to 256] = [[112,110,103,58,45],[45,99,114,111,112],g,[43,114,101,112,97,103,101],[45,115,116,114,105,112],[45,100,101,102,105,110,101],fmt,[45,100,101,102,105,110,101],[112,110,103,58,98,105,116,45,100,101,112,116,104,61,56],[112,110,103,58,45]];
+    // ASCII png:-, -filter, point, -resize, -strip, -define, -define, png:bit-depth=8, png:-
+    let scale: [[byte; up_to 1024]; up_to 256] = [[112,110,103,58,45],[45,102,105,108,116,101,114],[112,111,105,110,116],[45,114,101,115,105,122,101],g,[45,115,116,114,105,112],[45,100,101,102,105,110,101],fmt,[45,100,101,102,105,110,101],[112,110,103,58,98,105,116,45,100,101,112,116,104,61,56],[112,110,103,58,45]];
+    let out: File = captured(image(request(ctx,ctx.argv[0],select(crop,cut,scale),f)));
+    let b: Info = header(out);
+    if !b.ok || b.width != w || b.height != h || b.channels != a.channels { return io.empty(); }
+    return out;
+}
+
+fn decode(ctx: ApplicationContext, f: File) -> (result: File)
+    capability image_tool
+    effect process_run authorized_by image_tool
+{
+    let a: Info = header(f);
+    if !a.ok { return io.empty(); }
+    // ASCII gray:-
+    let gray: [byte; up_to 1024] = [103,114,97,121,58,45];
+    // ASCII rgb:-
+    let rgb: [byte; up_to 1024] = [114,103,98,58,45];
+    // ASCII rgba:-
+    let rgba: [byte; up_to 1024] = [114,103,98,97,58,45];
+    let fmt: [byte; up_to 1024] = select(a.channels == 1,gray,select(a.channels == 3,rgb,rgba));
+    // ASCII png:-, -depth, 8
+    let raw: File = captured(image(request(ctx,ctx.argv[0],[[112,110,103,58,45],[45,100,101,112,116,104],[56],fmt],f)));
+    if raw.size != a.width*a.height*a.channels { return io.empty(); }
+    return raw;
+}
+
+
+record Observation { ok: bool, width: u64, height: u64, mode: [byte; up_to 64], title: [byte; up_to 4096] }
+record Stream { codec_name: [byte; up_to 64], width: u64, height: u64, pix_fmt: [byte; up_to 64] }
+record Report { streams: [Stream; up_to 1] }
+
+fn describe(a: Info) -> (result: Observation) {
+    // ASCII L
+    let l: [byte; up_to 64] = [76];
+    // ASCII RGB
+    let r: [byte; up_to 64] = [82,71,66];
+    // ASCII RGBA
+    let alpha: [byte; up_to 64] = [82,71,66,65];
+    return Observation { ok: true, width: a.width, height: a.height, mode: select(a.channels == 1,l,select(a.channels == 3,r,alpha)), title: [] };
+}
+
+fn inspect(ctx: ApplicationContext, f: File) -> (result: Observation)
+    capability probe_tool capability image_tool capability output
+    effect process_run authorized_by probe_tool
+    effect process_run authorized_by image_tool
+    effect structured_read authorized_by output
+{
+    let bad: Observation = Observation { ok: false, width: 0, height: 0, mode: [], title: [] };
+    let a: Info = header(f);
+    if !a.ok { return bad; }
+    // ASCII -v, error, -f, png_pipe, -show_entries, stream=codec_name,width,height,pix_fmt, -of, json, pipe:0
+    let p: ProcessCapture = probe(request(ctx,ctx.argv[1],[[45,118],[101,114,114,111,114],[45,102],[112,110,103,95,112,105,112,101],[45,115,104,111,119,95,101,110,116,114,105,101,115],[115,116,114,101,97,109,61,99,111,100,101,99,95,110,97,109,101,44,119,105,100,116,104,44,104,101,105,103,104,116,44,112,105,120,95,102,109,116],[45,111,102],[106,115,111,110],[112,105,112,101,58,48]],f));
+    if !p.success || p.stdout_truncated || p.stdout.len == 0 { return bad; }
+    let report: Report = structured_decode(p.stdout,[]);
+    if report.streams.len != 1 { return bad; }
+    let s: Stream = report.streams[0];
+    // ASCII png
+    let png: [byte; up_to 64] = [112,110,103];
+    // ASCII gray
+    let gray: [byte; up_to 64] = [103,114,97,121];
+    // ASCII rgb24
+    let rgb: [byte; up_to 64] = [114,103,98,50,52];
+    // ASCII rgba
+    let rgba: [byte; up_to 64] = [114,103,98,97];
+    if s.codec_name != png || s.width != a.width || s.height != a.height || s.pix_fmt != select(a.channels == 1,gray,select(a.channels == 3,rgb,rgba)) { return bad; }
+    let pixels: File = decode(ctx,f);
+    if pixels.size == 0 { return bad; }
+    // ASCII identify, -quiet, -format, %[Title], png:-
+    let title: ProcessCapture = image(request(ctx,ctx.argv[0],[[105,100,101,110,116,105,102,121],[45,113,117,105,101,116],[45,102,111,114,109,97,116],[37,91,84,105,116,108,101,93],[112,110,103,58,45]],f));
+    if !title.success || title.stdout_truncated || title.stdout.len > 1 { return bad; }
+    let obs: Observation = describe(a);
+    if title.stdout.len == 0 { return obs; }
+    return Observation { ..obs, title: title.stdout[0] };
+}
+
+record Failure { ok: bool, error: [byte; up_to 64] }
+fn reject(reason: [byte; up_to 64]) -> (result: PagedApplicationExit)
+    capability output
+    effect structured_write authorized_by output
+{
+    let err: Failure = Failure { ok: false, error: reason };
+    return PagedApplicationExit { exit_code: 1, stderr: [], stdout: structured_encode(err) };
+}
+
+
+record Check { ok: bool, probes: bool, bytes_exact: bool, sampling: bool, crop: bool, metadata: bool, malformed: bool, versions: bool }
+fn exact(f: File, expected: [byte; up_to 4096]) -> (result: bool) {
+    if f.size != expected.len || f.pages.len != 1 { return false; }
+    return f.pages[0] == expected;
+}
+
+fn check(ctx: ApplicationContext) -> (result: PagedApplicationExit)
+    capability image_tool capability probe_tool capability output capability media
+    effect process_run authorized_by image_tool
+    effect process_run authorized_by probe_tool
+    effect structured_read authorized_by output
+    effect structured_write authorized_by output
+    effect fs_read authorized_by media
+    effect fs_list authorized_by media
+{
+    // ASCII grad8x6.png
+    let grad: File = io.load([103,114,97,100,56,120,54,46,112,110,103]);
+    // ASCII gray4x4.png
+    let gray: File = io.load([103,114,97,121,52,120,52,46,112,110,103]);
+    let a: Observation = inspect(ctx,grad);
+    let b: Observation = inspect(ctx,gray);
+    // ASCII alpha4x4.png
+    let c: Observation = inspect(ctx,io.load([97,108,112,104,97,52,120,52,46,112,110,103]));
+    // ASCII meta8x6.png
+    let d: Observation = inspect(ctx,io.load([109,101,116,97,56,120,54,46,112,110,103]));
+    // ASCII L
+    let l: [byte; up_to 64] = [76];
+    // ASCII RGB
+    let rgb: [byte; up_to 64] = [82,71,66];
+    // ASCII RGBA
+    let rgba: [byte; up_to 64] = [82,71,66,65];
+    let probes: bool = a.ok && a.width == 8 && a.height == 6 && a.mode == rgb
+        && b.ok && b.width == 4 && b.height == 4 && b.mode == l
+        && c.ok && c.width == 4 && c.height == 4 && c.mode == rgba;
+    // ASCII mncs-media orientation vector
+    let title: [byte; up_to 4096] = [109,110,99,115,45,109,101,100,105,97,32,111,114,105,101,110,116,97,116,105,111,110,32,118,101,99,116,111,114];
+    let meta: bool = d.ok && d.width == 8 && d.height == 6 && d.mode == rgb && d.title == title;
+    let ramp: File = decode(ctx,gray);
+    // ASCII rgb4x4.png
+    let colors: File = io.load([114,103,98,52,120,52,46,112,110,103]);
+    let color_info: Info = header(colors);
+    let raw: File = decode(ctx,colors);
+    let bytes_ok: bool = exact(ramp,[0,16,32,48,64,80,96,112,128,144,160,176,192,208,224,240]) && raw.size == 48 && color_info.channels == 3;
+    // ASCII PIXELS
+    if !bytes_ok { return reject([80,73,88,69,76,83]); }
+    let p: [byte; up_to 4096] = ramp.pages[0];
+    let small: File = transform(ctx,gray,2,2,0,0,false);
+    let sampling: bool = p[0] == 0 && p[2] == 32 && p[8] == 128 && p[10] == 160 && exact(decode(ctx,small),[80,112,208,240]);
+    let cut: File = transform(ctx,grad,2,2,2,1,true);
+    let crop: bool = exact(decode(ctx,cut),[64,40,48,96,40,64,64,80,64,96,80,80]);
+    // ASCII trunc40.bin
+    let trunc: File = io.load([116,114,117,110,99,52,48,46,98,105,110]);
+    // ASCII notpng.bin
+    let wrong: File = io.load([110,111,116,112,110,103,46,98,105,110]);
+    // ASCII MISSING_NEGATIVE
+    if wrong.size != 22 || trunc.size != 40 { return reject([77,73,83,83,73,78,71,95,78,69,71,65,84,73,86,69]); }
+    let magic: [byte;8] = [0;8];
+    let wrong_magic: bool = !sniff.sniff_is_png(sniff.sniff8(copy_span(magic,0,wrong.pages[0],0,8)));
+    let malformed: bool = wrong_magic && trunc.size == 40 && wrong.size == 22 && !header(trunc).ok && !header(wrong).ok;
+    let ver: PagedApplicationExit = versions_exit(ctx);
+    let ok: bool = probes && meta && bytes_ok && sampling && crop && malformed && ver.exit_code == 0;
+    let results: Check = Check { ok: ok, probes: probes, bytes_exact: bytes_ok, sampling: sampling, crop: crop, metadata: meta, malformed: malformed, versions: ver.exit_code == 0 };
+    return PagedApplicationExit { exit_code: select(ok,0,1), stderr: [], stdout: structured_encode(results) };
+}
+
+
+record Decoded { ok: bool, width: u64, height: u64, mode: [byte; up_to 64], bytes_len: u64 }
+fn hex_page(page: [byte; up_to 4096], start: u64) -> (result: [byte; up_to 4096]) {
+    // ASCII 0123456789abcdef
+    let digits: [byte;16] = [48,49,50,51,52,53,54,55,56,57,97,98,99,100,101,102];
+    iterate i over page carrying buf: [byte;4096] = [0;4096] {
+        if i >= 2048 || start+i >= page.len { return buf[0..i*2]; }
+        let n: u64 = page[start+i] as u64;
+        let h: [byte;4096] = replace(buf,i*2,digits[n/16]);
+        next buf = replace(h,i*2+1,digits[n%16]);
+    }
+    return buf[0..page.len*2];
+}
+
+fn decoded(obs: Observation, raw: File) -> (result: PagedApplicationExit)
+    capability output
+    effect structured_write authorized_by output
+{
+    // ASCII DECODE
+    if raw.size == 0 { return reject([68,69,67,79,68,69]); }
+    let meta: Decoded = Decoded { ok: true, width: obs.width, height: obs.height, mode: obs.mode, bytes_len: raw.size };
+    let json: [[byte; up_to 4096]; up_to 1024] = structured_encode(meta);
+    let first: [byte; up_to 4096] = json[0];
+    // ASCII ,"pixels_hex":"
+    let key: [byte; up_to 4096] = [44,34,112,105,120,101,108,115,95,104,101,120,34,58,34];
+    let end: [byte; up_to 4096] = [34,125,10];
+    let blank: [byte; up_to 4096] = [];
+    let seed: [[byte; up_to 4096];1024] = [blank;1024];
+    // structured_encode ends its single metadata page with a brace and LF.
+    // ASCII JSON
+    if first.len < 2 { return reject([74,83,79,78]); }
+    // ASCII JSON
+    if first[first.len-2] != 125 || first[first.len-1] != 10 { return reject([74,83,79,78]); }
+    let prefix: [[byte; up_to 4096];1024] = replace(replace(seed,0,first[0..first.len-2]),1,key);
+    iterate k over raw.pages carrying pages: [[byte; up_to 4096];1024] = prefix {
+        let page: [byte; up_to 4096] = raw.pages[k];
+        let low: [[byte; up_to 4096];1024] = replace(pages,2+k*2,hex_page(page,0));
+        next pages = replace(low,3+k*2,hex_page(page,2048));
+    }
+    let count: u64 = 2+raw.pages.len*2;
+    let result_pages: [[byte; up_to 4096];1024] = replace(pages,count,end);
+    return PagedApplicationExit { exit_code: 0, stderr: [], stdout: result_pages[0..count+1] };
+}
+
+
+// The recipes are independent of the committed Pillow encodings.
+fn recipe(w: u64, c: u64) -> (result: File) {
+    let length: u64 = select(w == 8,144,16*c);
+    iterate i up_to 144 carrying buf: [byte;4096] = [0;4096] {
+        if i >= length { return io.single(buf[0..length]); }
+        let x: u64 = (i/c)%w;
+        let y: u64 = (i/c)/w;
+        let lane: u64 = i%c;
+        let gradient: u64 = select(lane == 0,x*32,select(lane == 1,y*40,(x+y)*16));
+        let alpha: u64 = 64+x*16+y*48;
+        let tile: u64 = select(lane == 0,x*64,select(lane == 1,y*64,select(lane == 2,128,select(alpha > 255,255,alpha))));
+        let v: u64 = select(w == 8,gradient,select(c == 1,i*16,tile));
+        next buf = replace(buf,i,v as byte);
+    }
+    return io.single(buf[0..length]);
+}
+
+fn fixture(ctx: ApplicationContext, w: u64, c: u64, title: bool) -> (result: File)
+    capability image_tool
+    effect process_run authorized_by image_tool
+{
+    // ASCII gray:-
+    let gray: [byte; up_to 1024] = [103,114,97,121,58,45];
+    // ASCII rgb:-
+    let rgb: [byte; up_to 1024] = [114,103,98,58,45];
+    // ASCII rgba:-
+    let rgba: [byte; up_to 1024] = [114,103,98,97,58,45];
+    let fmt: [byte; up_to 1024] = select(c == 1,gray,select(c == 3,rgb,rgba));
+    // ASCII png:color-type=0
+    let g: [byte; up_to 1024] = [112,110,103,58,99,111,108,111,114,45,116,121,112,101,61,48];
+    // ASCII png:color-type=2
+    let r: [byte; up_to 1024] = [112,110,103,58,99,111,108,111,114,45,116,121,112,101,61,50];
+    // ASCII png:color-type=6
+    let a: [byte; up_to 1024] = [112,110,103,58,99,111,108,111,114,45,116,121,112,101,61,54];
+    let kind: [byte; up_to 1024] = select(c == 1,g,select(c == 3,r,a));
+    // ASCII 8x6
+    let wide: [byte; up_to 1024] = [56,120,54];
+    // ASCII 4x4
+    let square: [byte; up_to 1024] = [52,120,52];
+    let size: [byte; up_to 1024] = select(w == 8,wide,square);
+    // ASCII -size, -depth, 8, -strip, -define, -define, png:bit-depth=8, png:-
+    let plain: [[byte; up_to 1024]; up_to 256] = [[45,115,105,122,101],size,[45,100,101,112,116,104],[56],fmt,[45,115,116,114,105,112],[45,100,101,102,105,110,101],kind,[45,100,101,102,105,110,101],[112,110,103,58,98,105,116,45,100,101,112,116,104,61,56],[112,110,103,58,45]];
+    // ASCII -size, -depth, 8, -set, Title, mncs-media orientation vector, -define, png:exclude-chunks=date,time, -define, -define, png:bit-depth=8, png:-
+    let tagged: [[byte; up_to 1024]; up_to 256] = [[45,115,105,122,101],size,[45,100,101,112,116,104],[56],fmt,[45,115,101,116],[84,105,116,108,101],[109,110,99,115,45,109,101,100,105,97,32,111,114,105,101,110,116,97,116,105,111,110,32,118,101,99,116,111,114],[45,100,101,102,105,110,101],[112,110,103,58,101,120,99,108,117,100,101,45,99,104,117,110,107,115,61,100,97,116,101,44,116,105,109,101],[45,100,101,102,105,110,101],kind,[45,100,101,102,105,110,101],[112,110,103,58,98,105,116,45,100,101,112,116,104,61,56],[112,110,103,58,45]];
+    let data: File = recipe(w,c);
+    let out: File = captured(image(request(ctx,ctx.argv[0],select(title,tagged,plain),data)));
+    if !exact(decode(ctx,out),data.pages[0]) { return io.empty(); }
+    return out;
+}
+
+record Corpus { ok: bool, gradient: u64, alpha: u64, rgb: u64, gray: u64, metadata: u64, truncated: u64, wrong_magic: u64 }
+fn generate(ctx: ApplicationContext) -> (result: PagedApplicationExit)
+    capability image_tool capability media capability output
+    effect process_run authorized_by image_tool
+    effect fs_write authorized_by media
+    effect fs_list authorized_by media
+    effect structured_write authorized_by output
+{
+    // ASCII REQUIRE_EMPTY_DIRECTORY
+    if fs_list_count() != 0 { return reject([82,69,81,85,73,82,69,95,69,77,80,84,89,95,68,73,82,69,67,84,79,82,89]); }
+    let grad: File = fixture(ctx,8,3,false);
+    let alpha: File = fixture(ctx,4,4,false);
+    let rgb: File = fixture(ctx,4,3,false);
+    let gray: File = fixture(ctx,4,1,false);
+    let meta: File = fixture(ctx,8,3,true);
+    // ASCII ENCODE
+    if grad.size < 45 || alpha.size == 0 || rgb.size == 0 || gray.size == 0 || meta.size == 0 { return reject([69,78,67,79,68,69]); }
+    let wrong: File = io.single([0,1,2,3,110,111,116,32,97,32,112,110,103,32,102,105,108,101,46,46,46,46]);
+    let trunc: File = io.single(grad.pages[0][0..40]);
+    let corpus: Corpus = Corpus { ok: true, gradient: grad.size, alpha: alpha.size, rgb: rgb.size, gray: gray.size, metadata: meta.size, truncated: trunc.size, wrong_magic: wrong.size };
+    let json: [[byte; up_to 4096]; up_to 1024] = structured_encode(corpus);
+    // ASCII grad8x6.png, alpha4x4.png, rgb4x4.png, gray4x4.png, meta8x6.png, trunc40.bin, notpng.bin, MANIFEST.json, WRITE_FAILED
+    if !io.save([103,114,97,100,56,120,54,46,112,110,103],grad) || !io.save([97,108,112,104,97,52,120,52,46,112,110,103],alpha) || !io.save([114,103,98,52,120,52,46,112,110,103],rgb) || !io.save([103,114,97,121,52,120,52,46,112,110,103],gray) || !io.save([109,101,116,97,56,120,54,46,112,110,103],meta) || !io.save([116,114,117,110,99,52,48,46,98,105,110],trunc) || !io.save([110,111,116,112,110,103,46,98,105,110],wrong) || !io.save([77,65,78,73,70,69,83,84,46,106,115,111,110],io.single(json[0])) { return reject([87,82,73,84,69,95,70,65,73,76,69,68]); }
+    return PagedApplicationExit { exit_code: 0, stderr: [], stdout: json };
+}
+
+fn run(ctx: ApplicationContext) -> (result: PagedApplicationExit)
+    capability image_tool capability probe_tool capability output capability media
+    effect process_run authorized_by image_tool
+    effect process_run authorized_by probe_tool
+    effect structured_read authorized_by output
+    effect structured_write authorized_by output
+    effect fs_read authorized_by media
+    effect fs_list authorized_by media
+    effect fs_write authorized_by media
+{
+    // ASCII USAGE
+    if ctx.argv_count < 3 { return reject([85,83,65,71,69]); }
+    let op: [byte; up_to 1024] = ctx.argv[2];
+    // ASCII gen-fixtures
+    let gen: [byte; up_to 1024] = [103,101,110,45,102,105,120,116,117,114,101,115];
+    if op == gen && ctx.argv_count == 3 { return generate(ctx); }
+    // ASCII check
+    let verify: [byte; up_to 1024] = [99,104,101,99,107];
+    // ASCII versions
+    let versions: [byte; up_to 1024] = [118,101,114,115,105,111,110,115];
+    // ASCII probe
+    let identify: [byte; up_to 1024] = [112,114,111,98,101];
+    // ASCII decode
+    let pixels: [byte; up_to 1024] = [100,101,99,111,100,101];
+    // ASCII resize-nn
+    let resize: [byte; up_to 1024] = [114,101,115,105,122,101,45,110,110];
+    // ASCII crop
+    let crop: [byte; up_to 1024] = [99,114,111,112];
+    if op == verify && ctx.argv_count == 3 { return check(ctx); }
+    if op == versions && ctx.argv_count == 3 { return versions_exit(ctx); }
+    // ASCII USAGE
+    if ctx.argv_count < 4 { return reject([85,83,65,71,69]); }
+    let f: File = io.load(ctx.argv[3]);
+    // ASCII IO_OR_LIMIT
+    if f.size == 0 { return reject([73,79,95,79,82,95,76,73,77,73,84]); }
+    // ASCII MALFORMED
+    if !header(f).ok { return reject([77,65,76,70,79,82,77,69,68]); }
+    if ctx.argv_count == 4 && (op == identify || op == pixels) {
+        if op == pixels { return decoded(describe(header(f)),decode(ctx,f)); }
+        let obs: Observation = inspect(ctx,f);
+        // ASCII PROBE_FAILED
+        if !obs.ok { return reject([80,82,79,66,69,95,70,65,73,76,69,68]); }
+        return PagedApplicationExit { exit_code: 0, stderr: [], stdout: structured_encode(obs) };
+    }
+    if (op == resize && ctx.argv_count == 7) || (op == crop && ctx.argv_count == 9) {
+        let pos: u64 = ctx.argv_count-3;
+        let x: u64 = select(op == crop, number(ctx.argv[4]), 0);
+        let y: u64 = select(op == crop, number(ctx.argv[5]), 0);
+        let out: File = transform(ctx,f,number(ctx.argv[pos]),number(ctx.argv[pos+1]),x,y,op == crop);
+        // ASCII TRANSFORM_FAILURE
+        if out.size == 0 { return reject([84,82,65,78,83,70,79,82,77,95,70,65,73,76,85,82,69]); }
+        // ASCII WRITE_FAILED
+        if !io.save(ctx.argv[pos+2],out) { return reject([87,82,73,84,69,95,70,65,73,76,69,68]); }
+        let result_info: Info = header(out);
+        return PagedApplicationExit { exit_code: 0, stderr: [], stdout: structured_encode(result_info) };
+    }
+    // ASCII USAGE
+    return reject([85,83,65,71,69]);
+}

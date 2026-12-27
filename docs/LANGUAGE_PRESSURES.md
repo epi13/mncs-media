@@ -54,3 +54,13 @@ bounded path suffices for the slice; Signal relationship unevaluated
 until a streaming slice exists); SIMD/GPU layouts (no native pixel
 hot loop at this scale); plugin discovery (backend codes are closed
 enums + explicit `Unmapped`); hardware buffer ownership.
+
+## M-006 — short process readiness
+
+During PNG checks, a short ImageMagick invocation sometimes returned
+exit code zero and complete bytes with `success=false`. The process
+provider can miss readiness before exit. Preserve that uncertainty.
+Only the read-only codec calls retry, at most 16 times after an
+ambiguous zero exit of at most 200 ms with no timeout or truncation.
+Every accepted result requires provider success. File writes occur
+outside retries. The runtime issue remains open.

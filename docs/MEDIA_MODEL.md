@@ -12,8 +12,8 @@ for what to do with them**, executed by trusted backends:
 - *Proofs*: probe outcomes, budget checks, pixel-exact tile kernels,
   structured failures.
 
-Everything else — codec math, container parsing, resampling bytes,
-file I/O, scheduling — lives behind the backend contract.
+MNCS handles file access and bounded process requests. Codec libraries
+handle container decoding and resampling.
 
 ## Concept classification (from the RFC evidence)
 
@@ -22,7 +22,7 @@ file I/O, scheduling — lives behind the backend contract.
   conversion loss classes, rational timebase, budgets, failure
   taxonomy, native tile pixel ops.
 - **Backend/codec**: PNG encode/decode, resampling bytes, container
-  parsing, EXIF/text-chunk handling (Pillow/FFmpeg via the adapter).
+  parsing, Title handling (ImageMagick and ffprobe).
 - **Data**: generic tables/digests — `mncs-data`'s `image.mncs` is
   table snapshotting, no overlap, no dependency.
 - **Geometry**: generic points/vectors — crop/resize math stays
@@ -30,8 +30,8 @@ file I/O, scheduling — lives behind the backend contract.
   this scale, no duplication either.
 - **Signal/streaming**: async frame/sample streams are future scope;
   nothing here overlaps Signal today (recorded pressure, not code).
-- **Host/platform**: file I/O, process invocation, GPU paths —
-  behind `tools/media_backend.py`, documented as host-owned.
+- **Application**: `native/io.mncs` and `native/codec.mncs` use explicit
+  filesystem and process capabilities.
 - **Deferred, not obsolete**: audio/video backends, orientation
   normalization, color management, streaming framework, hardware
   acceleration. Declared in descriptors/RFC, implemented when a
@@ -39,11 +39,10 @@ file I/O, scheduling — lives behind the backend contract.
 
 ## Encoded vs decoded (load-bearing distinction)
 
-- *Encoded*: compressed/container bytes (PNG file). Probe reads
-  metadata without full decode where the backend allows.
+- *Encoded*: compressed/container bytes (PNG file). Probe verifies a full decode.
 - *Decoded*: frames/pixels/samples with a stated format (RGB triples,
   gray bytes). Native `pixels` kernels operate only here.
-- Plans never hide cost: `probe` is cheap metadata; `decode`,
+- The operations `probe`, `decode`,
   `resize`, `encode` are explicitly effectful backend operations.
 
 ## Format identity (no `format: string`)
@@ -60,7 +59,7 @@ pixel codes map through `parse_pixfmt`; unmapped codes stay
   interpret the media, owned by descriptors.
 - *Descriptive*: Title/text keys — preserved through load (pinned),
   policy per plan (`Preserved`/`Rewritten`/`Dropped`).
-- *Provenance*: backend identity + version per result, fixture
+- *Provenance*: tool identity and version via `versions`, fixture
   manifest, transform parameters. Lineage owns derivation graphs;
   Media preserves the hooks (source identity, op, params, output
   identity) without building a history database. Rights: Media

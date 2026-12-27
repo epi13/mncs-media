@@ -1,9 +1,8 @@
 # Fixture corpus (generated, rights-clean)
 
-Every file here is synthesized by `python3 tools/media_backend.py
-gen-fixtures tests/fixtures` (Pillow 12.3.0). No third-party bytes;
-no licensing exposure. Regeneration is deterministic; `MANIFEST.json`
-records the generator and backend version.
+The independent Pillow 12.3.0 study synthesized these files. The native
+`gen-fixtures` command reproduces their pixels and Title in an empty
+granted directory. Encoded bytes may vary across codecs and platforms.
 
 - `grad8x6.png` — 8x6 RGB gradient (R=x*32, G=y*40, B=(x+y)*16).
   Vertical-slice source.

@@ -33,21 +33,21 @@
   executable; derived-older-than-parent is stale; published claims
   require a linked receipt.
 
-## Backend boundary (17/17 checks PASS)
+## Native PNG integration
 
-PIL 12.3.0 + FFmpeg 8.1.2 (ffmpeg CLI 8.1.2) via
-`tools/media_backend.py`:
+Run the project entry on the committed corpus and repeat with a
+freshly generated directory. The check requires all groups to pass.
 
-- Probe dims/mode match native descriptor expectations on all
-  fixtures; **PIL and ffprobe agree** on grad8x6 (png, 8x6, rgb24).
-- Decoded gray bytes exactly equal the native test vectors.
-- Crop (2,1,2,2) dims and pixels exact (`402830...`).
-- **Resampling convention pinned on both sides**: PIL NEAREST 4→2
-  samples centers (`50 70 d0 f0`); MNCS native samples top-lefts.
-  Declared mismatch, each side exact — not a bug, not hidden.
-- Truncated header → structured `MALFORMED`; wrong magic ≠ PNG.
-- `Title` text key survives load (preservation policy evidenced);
-  version provenance recorded per result.
+- Match 8×6 RGB, 4×4 gray and 4×4 RGBA against ffprobe and ImageMagick decode lengths.
+- Verify the full 16-byte gray ramp and 48-byte RGB frame.
+- Compare top-left samples `002080a0` with point-filter centers `5070d0f0`.
+- Reopen the 2×2 crop at (2,1) and require `402830602840405040605050`.
+- Read the exact Title from the metadata fixture and reject both malformed inputs.
+- Require version output from both granted processes.
+
+The independent Pillow study passed 17 checks on Linux. Windows Pillow
+12.3.0 encoded the RGB and gray 4×4 PNGs differently. Decoded modes,
+dimensions, pixels and Title matched. Compare content across platforms.
 
 ## What is NOT claimed
 

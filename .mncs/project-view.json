@@ -4,7 +4,7 @@
       "contract": "media-operations",
       "fingerprint_sources": [
         "src/media/",
-        "tools/media_backend.py"
+        "native/"
       ],
       "kind": "mncs-library",
       "stability": "experimental",
@@ -13,11 +13,11 @@
   ],
   "dependencies": [],
   "entry": [
-    "python3 scripts/run_tests.py"
+    "../mncs-language/target/release/mncs run-app native/media.json --no-cache --grant-process image_tool=/usr/bin/magick --grant-process probe_tool=/usr/bin/ffprobe --grant-fs media=tests/fixtures --grant-structured output --step-budget 100000000 -- /usr/bin/magick /usr/bin/ffprobe check"
   ],
-  "purpose": "Canonical machine-native media infrastructure for MNCS: media semantics (descriptors, formats, streams, timebases, specs, validation, geometry) in MNCS with a narrow host backend adapter for byte-level operations, plus a determinism-gated conformance corpus.",
+  "purpose": "Native MNCS media descriptors, geometry, pixel kernels and bounded PNG operations through explicitly granted ImageMagick and ffprobe processes.",
   "repository": "mncs-media",
   "schema_version": "mncs.project-view/1",
-  "source_identity": "sha256:318a60a5c2b39213358e56c9b2f02b533106a6d3fdf860038443572b046e5c4a",
+  "source_identity": "sha256:2b49539d2bbd1c9247c3c8c6ca71a29f1758cd278269f9c8085ac097541378f8",
   "structure": {}
 }

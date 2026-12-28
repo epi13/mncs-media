@@ -83,6 +83,8 @@ jobs:
           done
           jq -se 'length==8 and ([.[].summary.passed]|add)==35 and all(.[]; .verdict=="PASS" and .execution.fallback==false and .execution.host_subprocesses==0 and .summary.passed==.selection.available_test_count)' target/receipts/*-suite.json
           if [[ "$RUNNER_OS" == Linux ]]; then
+            # Give Gen-10 time to observe the cgroup of short-lived codec processes (M-006).
+            systemctl --user set-property --runtime mncs-processes.slice CPUQuota=10% CPUQuotaPeriodSec=10ms
             mapfile -t command < <(jq -r '.contracts.tests[0].command.argv[]' .mncs/project.json)
             "${command[@]}" > target/receipts/png-integration.json
             jq -e '.ok and .bytes_exact and .crop and .malformed and .metadata and .probes and .sampling and .versions' target/receipts/png-integration.json

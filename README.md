@@ -6,7 +6,7 @@
 Native MNCS media descriptors, geometry, pixel kernels and bounded PNG operations through explicitly granted ImageMagick and ffprobe processes.
 
 ```bash
-../mncs-language/target/release/mncs run-app native/media.json --no-cache --grant-process image_tool=/usr/bin/magick --grant-process probe_tool=/usr/bin/ffprobe --grant-fs media=tests/fixtures --grant-structured output --step-budget 100000000 -- /usr/bin/magick /usr/bin/ffprobe check
+bin/mncs-media png-integration --no-cache --grant-process image_tool=/usr/bin/magick --grant-process probe_tool=/usr/bin/ffprobe --grant-fs media=tests/fixtures --grant-structured output --step-budget 100000000 -- /usr/bin/magick /usr/bin/ffprobe check
 ```
 
 Declared capabilities (declarations do not establish execution health):
@@ -52,10 +52,13 @@ access, validation, codec requests and the integration checks.
 
 ## Running Media
 
-The project entry runs the PNG integration check on Linux. Build the
-sibling Language CLI first and provide sibling Stdlib and Test checkouts.
+The project entry runs the PNG integration check on Linux. Install Gen-10 on PATH
+and provide sibling Stdlib and Test checkouts.
 The nine commands in `.mncs/project.json` exercise the application and
 35 declarations across eight native suites.
+Run `bin/mncs-media dims-suite --format json` on Linux or
+`mncs-gen10.exe run-launcher bin/mncs-media dims-suite --format json` on Windows.
+The PNG check requires ImageMagick 7 and ffprobe.
 
 Keep both executable arguments aligned with the process grants. Replace
 the final `check` with one of the following argument lists.

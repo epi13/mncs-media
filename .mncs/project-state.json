@@ -2,7 +2,7 @@
   "schema_version": "mncs.project-intent/1",
   "purpose": "Native MNCS media descriptors, geometry, pixel kernels and bounded PNG operations through explicitly granted ImageMagick and ffprobe processes.",
   "entry": [
-    "../mncs-language/target/release/mncs run-app native/media.json --no-cache --grant-process image_tool=/usr/bin/magick --grant-process probe_tool=/usr/bin/ffprobe --grant-fs media=tests/fixtures --grant-structured output --step-budget 100000000 -- /usr/bin/magick /usr/bin/ffprobe check"
+    "bin/mncs-media png-integration --no-cache --grant-process image_tool=/usr/bin/magick --grant-process probe_tool=/usr/bin/ffprobe --grant-fs media=tests/fixtures --grant-structured output --step-budget 100000000 -- /usr/bin/magick /usr/bin/ffprobe check"
   ],
   "milestones": [
     {

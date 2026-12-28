@@ -13,11 +13,11 @@
   ],
   "dependencies": [],
   "entry": [
-    "../mncs-language/target/release/mncs run-app native/media.json --no-cache --grant-process image_tool=/usr/bin/magick --grant-process probe_tool=/usr/bin/ffprobe --grant-fs media=tests/fixtures --grant-structured output --step-budget 100000000 -- /usr/bin/magick /usr/bin/ffprobe check"
+    "bin/mncs-media png-integration --no-cache --grant-process image_tool=/usr/bin/magick --grant-process probe_tool=/usr/bin/ffprobe --grant-fs media=tests/fixtures --grant-structured output --step-budget 100000000 -- /usr/bin/magick /usr/bin/ffprobe check"
   ],
   "purpose": "Native MNCS media descriptors, geometry, pixel kernels and bounded PNG operations through explicitly granted ImageMagick and ffprobe processes.",
   "repository": "mncs-media",
   "schema_version": "mncs.project-view/1",
-  "source_identity": "sha256:2b49539d2bbd1c9247c3c8c6ca71a29f1758cd278269f9c8085ac097541378f8",
+  "source_identity": "sha256:873b3f4c8eaf89928323305f2ccfab14555d2736750392043dbad551e03ad439",
   "structure": {}
 }

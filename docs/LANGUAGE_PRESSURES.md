@@ -60,7 +60,7 @@ enums + explicit `Unmapped`); hardware buffer ownership.
 During PNG checks, a short ImageMagick invocation sometimes returned
 exit code zero and complete bytes with `success=false`. The process
 provider can miss readiness before exit. Preserve that uncertainty.
-Only the read-only codec calls retry, at most 16 times after an
-ambiguous zero exit of at most 200 ms with no timeout or truncation.
+Only the read-only codec calls retry, at most 64 times after an
+ambiguous zero exit of at most 2000 ms (Gen-10 startup grace) with no timeout or truncation.
 Every accepted result requires provider success. File writes occur
 outside retries. The runtime issue remains open.

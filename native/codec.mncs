@@ -26,9 +26,9 @@ fn image(req: ProcessRequest) -> (result: ProcessCapture)
     effect process_run authorized_by image_tool
 {
     // Retry only ambiguous zero exits for these pure stdin-to-stdout tools.
-    iterate i up_to 16 carrying attempts: u64 = 0 {
+    iterate i up_to 64 carrying attempts: u64 = 0 {
         let p: ProcessCapture = process_run(req);
-        if p.duration_ms > 200 || p.success || !p.has_exit_code || p.exit_code != 0 || p.timed_out || p.stdout_truncated || p.stderr_truncated { return p; }
+        if p.duration_ms > 2000 || p.success || !p.has_exit_code || p.exit_code != 0 || p.timed_out || p.stdout_truncated || p.stderr_truncated { return p; }
         next attempts = attempts + 1;
     }
     return process_run(req);
@@ -39,9 +39,9 @@ fn probe(req: ProcessRequest) -> (result: ProcessCapture)
     effect process_run authorized_by probe_tool
 {
     // Retry only ambiguous zero exits for these pure stdin-to-stdout tools.
-    iterate i up_to 16 carrying attempts: u64 = 0 {
+    iterate i up_to 64 carrying attempts: u64 = 0 {
         let p: ProcessCapture = process_run(req);
-        if p.duration_ms > 200 || p.success || !p.has_exit_code || p.exit_code != 0 || p.timed_out || p.stdout_truncated || p.stderr_truncated { return p; }
+        if p.duration_ms > 2000 || p.success || !p.has_exit_code || p.exit_code != 0 || p.timed_out || p.stdout_truncated || p.stderr_truncated { return p; }
         next attempts = attempts + 1;
     }
     return process_run(req);

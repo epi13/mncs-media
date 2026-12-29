@@ -71,6 +71,13 @@ jobs:
             .obligations | select(length > 0 and all(.[]; .status == "PASS" or .status == "UNKNOWN"))
             | {proved: map(select(.status == "PASS")) | length, unresolved: map(select(.status == "UNKNOWN")) | length}
             | select(.proved > 0 and .unresolved == 0)'
+          sep=:
+          if [[ "$RUNNER_OS" == Windows ]]; then sep=';'; fi
+          export MNCS_LIBRARY_PATH="mncs-media${sep}mncs-media/src${sep}mncs-stdlib/library"
+          "$cli" obligations mncs-media/native/codec.mncs | jq -e '
+            [.obligations[] | select(.subject | contains("native.codec::recipe::"))
+             | select(.identity | test(":(integer-overflow|divisor-nonzero):"))]
+            | length >= 16 and all(.[]; .status == "PASS")'
       - name: Install PNG tools
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y imagemagick ffmpeg

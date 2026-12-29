@@ -68,7 +68,7 @@ fn versions_exit(ctx: ApplicationContext) -> (result: PagedApplicationExit)
 record Info { ok: bool, width: u64, height: u64, channels: u64 }
 fn header(f: File) -> (result: Info) {
     let bad: Info = Info { ok: false, width: 0, height: 0, channels: 0 };
-    if f.size < 45 { return bad; }
+    if f.size < 45 || f.pages.len == 0 { return bad; }
     let p: [byte; up_to 4096] = f.pages[0];
     if p.len < 26 { return bad; }
     let zero: [byte; 8] = [0; 8];
@@ -339,6 +339,12 @@ fn decoded(obs: Observation, raw: File) -> (result: PagedApplicationExit)
 
 // The recipes are independent of the committed Pillow encodings.
 fn recipe(w: u64, c: u64) -> (result: File) {
+    // The only fixtures are an 8x6 RGB gradient and 4x4 gray, RGB or RGBA tiles.
+    if w < 4 { return io.empty(); }
+    if w > 4 && w != 8 { return io.empty(); }
+    if c == 0 { return io.empty(); }
+    if c > 4 { return io.empty(); }
+    if c == 2 || (w == 8 && c != 3) { return io.empty(); }
     let length: u64 = select(w == 8,144,16*c);
     iterate i up_to 144 carrying buf: [byte;4096] = [0;4096] {
         if i >= length { return io.single(buf[0..length]); }
@@ -382,6 +388,7 @@ fn fixture(ctx: ApplicationContext, w: u64, c: u64, title: bool) -> (result: Fil
     // ASCII -size, -depth, 8, -set, Title, mncs-media orientation vector, -define, png:exclude-chunks=date,time, -define, -define, png:bit-depth=8, png:-
     let tagged: [[byte; up_to 1024]; up_to 256] = [[45,115,105,122,101],size,[45,100,101,112,116,104],[56],fmt,[45,115,101,116],[84,105,116,108,101],[109,110,99,115,45,109,101,100,105,97,32,111,114,105,101,110,116,97,116,105,111,110,32,118,101,99,116,111,114],[45,100,101,102,105,110,101],[112,110,103,58,101,120,99,108,117,100,101,45,99,104,117,110,107,115,61,100,97,116,101,44,116,105,109,101],[45,100,101,102,105,110,101],kind,[45,100,101,102,105,110,101],[112,110,103,58,98,105,116,45,100,101,112,116,104,61,56],[112,110,103,58,45]];
     let data: File = recipe(w,c);
+    if data.size == 0 { return io.empty(); }
     let out: File = captured(image(request(ctx,ctx.argv[0],select(title,tagged,plain),data)));
     if !exact(decode(ctx,out),data.pages[0]) { return io.empty(); }
     return out;

@@ -69,7 +69,11 @@ record Info { ok: bool, width: u64, height: u64, channels: u64 }
 fn header(f: File) -> (result: Info) {
     let bad: Info = Info { ok: false, width: 0, height: 0, channels: 0 };
     if f.size < 45 || f.pages.len == 0 { return bad; }
-    let p: [byte; up_to 4096] = f.pages[0];
+    return header_page(f.pages[0]);
+}
+
+fn header_page(p: [byte; up_to 4096]) -> (result: Info) {
+    let bad: Info = Info { ok: false, width: 0, height: 0, channels: 0 };
     if p.len < 26 { return bad; }
     let zero: [byte; 8] = [0; 8];
     if !sniff.sniff_is_png(sniff.sniff8(copy_span(zero,0,p,0,8))) { return bad; }

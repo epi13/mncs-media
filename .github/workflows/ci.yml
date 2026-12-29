@@ -78,6 +78,10 @@ jobs:
             [.obligations[] | select(.subject | contains("native.codec::recipe::"))
              | select(.identity | test(":(integer-overflow|divisor-nonzero):"))]
             | length >= 16 and all(.[]; .status == "PASS")'
+          "$cli" obligations mncs-media/native/codec.mncs | jq -e '
+            [.obligations[] | select(.subject | test("native.codec::header(_page)?::"))
+             | select(.identity | contains(":sequence-index-bounds:"))]
+            | length > 0 and all(.[]; .status == "PASS")'
       - name: Install PNG tools
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y imagemagick ffmpeg

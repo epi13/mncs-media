@@ -8,5 +8,5 @@
   "libraries": ["..", "../src", "../../mncs-stdlib/library"],
   "environment_keys": [],
   "required_capabilities": ["image_tool", "probe_tool", "output", "media"],
-  "interface_identity": "232c7738aa5346e9fd4e94b31e41b85a321edd26957d1160854a39ee1c4c24e4"
+  "interface_identity": "2820e3494a1fe71883a76d1b0c1aac222479c2e66c7a3c84cf8b6b398d812fd0"
 }

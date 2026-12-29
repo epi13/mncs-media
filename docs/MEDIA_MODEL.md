@@ -69,7 +69,7 @@ pixel codes map through `parse_pixfmt`; unmapped codes stay
 ## Time
 
 Rational `num`/`den` rates, integer-microsecond durations with
-explicit truncation order, GCD reduction, cross-multiplied equality.
+explicit truncation order, GCD reduction, reduced-rate equality.
 30000/1001 needs no float. No calendar semantics; no private time
 library (a generic Time subsystem, if it emerges elsewhere, can be
 adopted — the rational core here is compatible, not conflicting).

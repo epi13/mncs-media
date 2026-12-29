@@ -9,7 +9,7 @@
   exact (8x6→4x4 fit = 4x3; tall 6x8→4x4 fit = 3x4; fill window
   centered 6x6 at x=1); bad targets rejected.
 - **timebase**: NTSC 30000/1001 valid; zero den/num rejected; GCD and
-  reduction (24/36→2/3); cross-multiplied equality (24/1 == 48/2);
+  reduction (24/36→2/3); reduced-rate equality (24/1 == 48/2);
   48 frames @24fps = exactly 2_000_000 us and back; 30000 NTSC
   frames = 1_001_000_000 us.
 - **sniffdesc**: full 8-byte PNG magic recognized; wrong head and

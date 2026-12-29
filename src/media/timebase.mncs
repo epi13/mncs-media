@@ -37,7 +37,8 @@ fn rate_is_ok(c: RateCheck) -> (result: bool) {
     };
 }
 
-// Bounded Euclid GCD: 64 steps always run; values stabilize early.
+// Every two remainders at least halve the second operand.
+// Allow two steps per bit even when the smaller operand comes first.
 record GcdState { a: u64, b: u64 }
 
 fn gcd_step(s: GcdState) -> (result: GcdState) {
@@ -48,23 +49,27 @@ fn gcd_step(s: GcdState) -> (result: GcdState) {
 }
 
 fn gcd(a: u64, b: u64) -> (result: u64) {
-    iterate i up_to 64 carrying s: GcdState = GcdState { a: a, b: b } {
+    iterate i up_to 128 carrying s: GcdState = GcdState { a: a, b: b } {
+        if s.b == 0 { return s.a; }
         next s = gcd_step(s);
     }
     return s.a;
 }
 
-// Lowest-terms reduction. Total past check_rate (den != 0 there, and
-// gcd(num, den) >= 1 whenever den != 0... with num == 0 rejected too,
-// the divisor is always nonzero here).
+// Preserve the invalid 0/0 pair for check_rate to diagnose.
 fn reduce_rate(r: Rational) -> (result: Rational) {
     let g: u64 = gcd(r.num, r.den);
+    if g == 0 { return r; }
     return Rational { num: r.num / g, den: r.den / g };
 }
 
-// Exact equality of two rates by cross-multiplication.
+// Reduced rates compare exactly without overflowing cross-products.
 fn rate_equal(a: Rational, b: Rational) -> (result: bool) {
-    return a.num * b.den == b.num * a.den;
+    // Preserve the original cross-product relation for the degenerate pair.
+    if (a.num == 0 && a.den == 0) || (b.num == 0 && b.den == 0) { return true; }
+    let left: Rational = reduce_rate(a);
+    let right: Rational = reduce_rate(b);
+    return left.num == right.num && left.den == right.den;
 }
 
 // Duration of `frames` ticks in whole microseconds, truncated.

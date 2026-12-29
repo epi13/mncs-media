@@ -39,7 +39,7 @@ Record workload, observed behavior, required semantic, reproducer, owner, workar
   checks. Owner: Media spec discipline (done); backends must publish
   theirs.
 - **M-004 (non-blocking, numeric): rational timebase needs no new
-  primitives.** u64 num/den + bounded Euclid GCD + cross-multiplied
+  primitives.** u64 num/den + bounded Euclid GCD + reduced-rate
   equality covered NTSC and frame/duration round-trips exactly. No
   float fps anywhere. If a generic Time subsystem emerges elsewhere,
   this rational core is adoptable, not conflicting.

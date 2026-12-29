@@ -32,14 +32,21 @@ test gcd_and_reduction() -> (result: TestResult) {
     let red: bool = r1.num == 2 && r1.den == 3;
     let r2: Rational = reduce_rate(rational(30000, 1001));
     let same: bool = r2.num == 30000 && r2.den == 1001;
-    return from_assertion(equals_bool(true, g && red && same, 6302));
+    // F92 and F93 are coprime and require more than 64 Euclidean steps.
+    let large: Rational = reduce_rate(rational(7540113804746346429, 12200160415121876738));
+    let exact: bool = large.num == 7540113804746346429 && large.den == 12200160415121876738;
+    let invalid: Rational = reduce_rate(rational(0, 0));
+    return from_assertion(equals_bool(true, g && red && same && exact && invalid.num == 0 && invalid.den == 0, 6302));
 }
 
 test rate_equality_cross_multiplied() -> (result: TestResult) {
     // 24/1 == 48/2 exactly, without any floating-point fps field.
     let eq: bool = rate_equal(rational(24, 1), rational(48, 2));
     let ne: bool = rate_equal(rational(24, 1), rational(30000, 1001)) == false;
-    return from_assertion(equals_bool(true, eq && ne, 6303));
+    let max: u64 = 18446744073709551615;
+    let big: bool = rate_equal(rational(max, max), rational(2, 2));
+    let distinct: bool = !rate_equal(rational(max, max - 1), rational(max - 1, max));
+    return from_assertion(equals_bool(true, eq && ne && big && distinct, 6303));
 }
 
 test frames_and_duration_round_trip() -> (result: TestResult) {

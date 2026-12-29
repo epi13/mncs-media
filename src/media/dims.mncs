@@ -45,6 +45,12 @@ record CropRect { x: u64, y: u64, w: u64, h: u64 }
 
 enum CropOut { Value { out: Dims }, OutOfBounds, Empty }
 
+// Check the remaining extent without adding two untrusted coordinates.
+fn axis_fits(origin: u64, extent: u64, limit: u64) -> (result: bool) {
+    if origin >= limit { return false; }
+    return extent <= limit - origin;
+}
+
 fn plan_crop(frame: Dims, rect: CropRect) -> (result: CropOut) {
     if rect.w == 0 {
         return CropOut.Empty;
@@ -52,16 +58,7 @@ fn plan_crop(frame: Dims, rect: CropRect) -> (result: CropOut) {
     if rect.h == 0 {
         return CropOut.Empty;
     }
-    if rect.x >= frame.w {
-        return CropOut.OutOfBounds;
-    }
-    if rect.y >= frame.h {
-        return CropOut.OutOfBounds;
-    }
-    if rect.x + rect.w > frame.w {
-        return CropOut.OutOfBounds;
-    }
-    if rect.y + rect.h > frame.h {
+    if !axis_fits(rect.x, rect.w, frame.w) || !axis_fits(rect.y, rect.h, frame.h) {
         return CropOut.OutOfBounds;
     }
     return CropOut.Value { out: Dims { w: rect.w, h: rect.h } };

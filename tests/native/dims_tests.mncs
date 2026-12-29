@@ -56,7 +56,12 @@ test crop_out_of_bounds_rejected() -> (result: TestResult) {
         CropOut.OutOfBounds => false,
         CropOut.Empty => true,
     };
-    return from_assertion(equals_bool(true, overhang && past && empty, 6203));
+    let huge: bool = match plan_crop(dims(8, 6), CropRect { x: 1, y: 0, w: 18446744073709551615, h: 1 }) {
+        CropOut.Value { out } => out.w != out.w,
+        CropOut.OutOfBounds => true,
+        CropOut.Empty => false,
+    };
+    return from_assertion(equals_bool(true, overhang && past && empty && huge, 6203));
 }
 
 test resize_stretch_exact() -> (result: TestResult) {

@@ -44,7 +44,20 @@ test decode_bomb_declared_dims_rejected() -> (result: TestResult) {
         BudgetOut.OverBytes => false,
         BudgetOut.BadDims => true,
     };
-    return from_assertion(equals_bool(true, lane && overbytes && zero, 6702));
+    let max: u64 = 18446744073709551615;
+    let huge: bool = match check_image_budget(dims(max, 2), PixFmt.Rgba8, budget(max, max)) {
+        BudgetOut.Value { bytes } => bytes != bytes,
+        BudgetOut.LaneTooLarge => false,
+        BudgetOut.OverBytes => true,
+        BudgetOut.BadDims => false,
+    };
+    let exact: bool = match check_image_budget(dims(max, 1), PixFmt.Gray8, budget(max, max)) {
+        BudgetOut.Value { bytes } => bytes == max,
+        BudgetOut.LaneTooLarge => false,
+        BudgetOut.OverBytes => false,
+        BudgetOut.BadDims => false,
+    };
+    return from_assertion(equals_bool(true, lane && overbytes && zero && huge && exact, 6702));
 }
 
 test failure_codes_distinct() -> (result: TestResult) {

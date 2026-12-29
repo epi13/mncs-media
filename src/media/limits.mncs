@@ -38,9 +38,14 @@ fn budget_guarded(d: Dims, f: PixFmt, b: Budget) -> (result: BudgetOut) {
     if d.h > b.max_lane {
         return BudgetOut.LaneTooLarge;
     }
-    let bytes: u64 = d.w * d.h * channels(f);
-    if bytes > b.max_bytes {
+    let lanes: u64 = channels(f);
+    let height: u64 = d.h;
+    if height == 0 { return BudgetOut.BadDims; }
+    if lanes == 0 { return BudgetOut.BadDims; }
+    if d.w == 0 { return BudgetOut.BadDims; }
+    // Divide the budget first so even an unrepresentable product is rejected.
+    if d.w > b.max_bytes / lanes / height {
         return BudgetOut.OverBytes;
     }
-    return BudgetOut.Value { bytes: bytes };
+    return BudgetOut.Value { bytes: d.w * height * lanes };
 }
